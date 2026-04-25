@@ -9,6 +9,9 @@ const port = Number(process.env.PORT || 4001);
 const nodeId = process.env.NODE_ID || `node-${port}`;
 const storageRoot = process.env.GIT_STORAGE_ROOT || '/tmp/juncture-git-store';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const replicationIntervalMs = Number(process.env.REPLICATION_INTERVAL_MS || 5000);
+
+let replicationTimer = null;
 
 app.use(express.json());
 
@@ -94,6 +97,148 @@ async function createRepoStorage(repoId, metadata) {
 async function writeLatestUpdate(repoId, payload) {
   const updatePath = path.join(storageRoot, 'repos', repoId, 'latest-update.json');
   await fs.writeFile(updatePath, JSON.stringify(payload, null, 2));
+}
+
+function parsePeerNodes() {
+  const raw = process.env.PEER_NODES || '';
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+async function requestJson(url, options) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(url, {
+      ...(options || {}),
+      signal: controller.signal,
+      headers: {
+        'content-type': 'application/json',
+        ...((options && options.headers) || {}),
+      },
+    });
+
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = body && body.error && body.error.message ? body.error.message : 'Upstream node error';
+      throw new Error(message);
+    }
+    return body;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function upsertReplicatedRepo(remoteRepo) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const repoId = remoteRepo.repo_id || remoteRepo.repoId;
+    const ownerPublicKey = remoteRepo.owner_public_key || remoteRepo.ownerPublicKey;
+    const leaderNode = remoteRepo.leader_node || remoteRepo.leaderNode || null;
+    const contributors = Array.isArray(remoteRepo.contributors) ? remoteRepo.contributors : [ownerPublicKey];
+    const version = Number(remoteRepo.version || 0);
+    const createdAt = remoteRepo.created_at || remoteRepo.createdAt || new Date().toISOString();
+    const updatedAt = remoteRepo.updated_at || remoteRepo.updatedAt || new Date().toISOString();
+
+    await ensureUser(client, ownerPublicKey);
+    for (const publicKey of contributors) {
+      await ensureUser(client, publicKey);
+    }
+
+    await client.query(
+      `INSERT INTO repositories (repo_id, name, owner_public_key, leader_node, version, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (repo_id)
+       DO UPDATE SET
+         name = EXCLUDED.name,
+         owner_public_key = EXCLUDED.owner_public_key,
+         leader_node = EXCLUDED.leader_node,
+         version = GREATEST(repositories.version, EXCLUDED.version),
+         updated_at = CASE
+           WHEN EXCLUDED.version > repositories.version THEN EXCLUDED.updated_at
+           ELSE repositories.updated_at
+         END`,
+      [repoId, remoteRepo.name, ownerPublicKey, leaderNode, version, createdAt, updatedAt]
+    );
+
+    await client.query('DELETE FROM repo_contributors WHERE repo_id = $1', [repoId]);
+    for (const publicKey of contributors) {
+      await client.query(
+        'INSERT INTO repo_contributors (repo_id, public_key) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [repoId, publicKey]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    await createRepoStorage(repoId, {
+      repoId,
+      name: remoteRepo.name,
+      ownerPublicKey,
+      contributors,
+      leaderNode,
+      version,
+      replicatedAt: new Date().toISOString(),
+      nodeId,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function replicateFromPeer(peerUrl) {
+  const payload = await requestJson(`${peerUrl}/node/repos`);
+  const remoteRepos = Array.isArray(payload.data) ? payload.data : [];
+
+  if (!remoteRepos.length) {
+    return { peerUrl, replicated: 0 };
+  }
+
+  const localResult = await pool.query('SELECT repo_id, version FROM repositories');
+  const localVersions = new Map(localResult.rows.map((row) => [row.repo_id, Number(row.version || 0)]));
+
+  let replicated = 0;
+  for (const summary of remoteRepos) {
+    const repoId = summary.repo_id || summary.repoId;
+    const remoteVersion = Number(summary.version || 0);
+    const localVersion = localVersions.has(repoId) ? localVersions.get(repoId) : -1;
+    if (remoteVersion <= localVersion) {
+      continue;
+    }
+
+    const detailPayload = await requestJson(`${peerUrl}/node/repos/${encodeURIComponent(repoId)}`);
+    const remoteRepo = detailPayload.data;
+    await upsertReplicatedRepo(remoteRepo);
+    localVersions.set(repoId, Number(remoteRepo.version || remoteVersion));
+    replicated += 1;
+  }
+
+  return { peerUrl, replicated };
+}
+
+async function runReplicationTick() {
+  const peers = parsePeerNodes();
+  if (!peers.length) {
+    return;
+  }
+
+  for (const peerUrl of peers) {
+    try {
+      const result = await replicateFromPeer(peerUrl);
+      if (result.replicated > 0) {
+        console.log(`[${nodeId}] replicated ${result.replicated} repo(s) from ${peerUrl}`);
+      }
+    } catch (err) {
+      console.warn(`[${nodeId}] replication from ${peerUrl} failed: ${err.message}`);
+    }
+  }
 }
 
 function validateCreate(body) {
@@ -305,6 +450,18 @@ app.post('/node/repos/:repoId/updates', async (req, res) => {
   }
 });
 
+app.post('/node/repos/:repoId/replicate', async (req, res) => {
+  try {
+    await upsertReplicatedRepo({
+      ...(req.body || {}),
+      repo_id: req.params.repoId,
+    });
+    res.status(202).json(ok({ repoId: req.params.repoId, replicated: true }));
+  } catch (err) {
+    res.status(500).json(fail('REPLICATION_ERROR', 'Failed to replicate repository', { message: err.message }));
+  }
+});
+
 app.use((err, _req, res, _next) => {
   console.error('Unhandled node-service error:', err);
   res.status(500).json(fail('INTERNAL_ERROR', 'Unexpected server error'));
@@ -313,10 +470,23 @@ app.use((err, _req, res, _next) => {
 async function start() {
   await ensureStorageRoot();
   await ensureSchema();
+
+  replicationTimer = setInterval(() => {
+    runReplicationTick().catch((err) => {
+      console.warn(`[${nodeId}] replication tick error: ${err.message}`);
+    });
+  }, replicationIntervalMs);
+
   app.listen(port, () => {
     console.log(`Node ${nodeId} running on :${port}`);
   });
 }
+
+process.on('SIGTERM', () => {
+  if (replicationTimer) {
+    clearInterval(replicationTimer);
+  }
+});
 
 start().catch((err) => {
   console.error('Failed to start node-service:', err);
