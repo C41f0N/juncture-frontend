@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { client } from "../api/client";
+import type { Repo } from "../api/client";
 
 const mockPosts = [
   {
@@ -56,16 +58,12 @@ const mockPosts = [
     comments: 15,
   },
 ];
-const mockRepos = [
-  { id: 1, name: "juncture-core", description: "Core backend services", lastUsed: "2 days ago" },
-  { id: 2, name: "juncture-frontend", description: "UI and client app", lastUsed: "5 hours ago" },
-  { id: 3, name: "juncture-cli", description: "CLI tools", lastUsed: "1 week ago" },
-  { id: 4, name: "design-system", description: "Shared components", lastUsed: "3 days ago" },
-];
-
 function HomePage() {
   const [_expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [liked, setLiked] = useState<Record<number, boolean>>({});
+  const [repos, setRepos] = useState<Repo[]>([]);
+  const [reposLoading, setReposLoading] = useState<boolean>(true);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [localLikes, setLocalLikes] = useState<Record<number, number>>(
     Object.fromEntries(mockPosts.map((p) => [p.id, p.likes]))
   );
@@ -76,24 +74,56 @@ function HomePage() {
     setLocalLikes((l) => ({ ...l, [id]: l[id] + (liked[id] ? -1 : 1) }));
   };
 
+  useEffect(() => {
+    let active = true;
+    async function loadRepos() {
+      setReposLoading(true);
+      setReposError(null);
+      try {
+        const data = await client.listRepos();
+        if (active) {
+          setRepos(data.slice(0, 8));
+        }
+      } catch (err) {
+        if (active) {
+          setReposError(err instanceof Error ? err.message : "Failed to load repositories");
+        }
+      } finally {
+        if (active) {
+          setReposLoading(false);
+        }
+      }
+    }
+
+    loadRepos();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="p-5 h-full w-full flex flex-row gap-4">
 
       {/* Sidebar */}
       <aside className="w-64 bg-[#1f1f1f] text-gray-200 p-4 shrink-0">
         <h3 className="text-lg font-semibold mb-3">Recent Repos</h3>
-        <ul className="space-y-3">
-          {mockRepos.map((repo) => (
-            <li key={repo.id} className="flex items-start space-x-3">
-              <div className="w-8 h-8 bg-gray-800 flex items-center justify-center text-sm">R</div>
-              <div>
-                <div className="font-medium">{repo.name}</div>
-                <div className="text-xs text-gray-400">{repo.description}</div>
-                <div className="text-xs text-gray-500">Last used {repo.lastUsed}</div>
-              </div>
-            </li>
-          ))}
-        </ul>
+        {reposLoading && <div className="text-sm text-gray-400">Loading repositories...</div>}
+        {reposError && <div className="text-sm text-red-400">{reposError}</div>}
+        {!reposLoading && !reposError && (
+          <ul className="space-y-3">
+            {repos.map((repo) => (
+              <li key={repo.repoId} className="flex items-start space-x-3">
+                <div className="w-8 h-8 bg-gray-800 flex items-center justify-center text-sm">R</div>
+                <div>
+                  <div className="font-medium">{repo.name}</div>
+                  <div className="text-xs text-gray-400 break-all">{repo.repoId}</div>
+                  <div className="text-xs text-gray-500">Version {repo.version}</div>
+                </div>
+              </li>
+            ))}
+            {!repos.length && <li className="text-sm text-gray-500">No repositories yet.</li>}
+          </ul>
+        )}
 
         <div className="mt-6 border-t border-[#2b2b2b] pt-4">
           <h4 className="text-sm font-semibold mb-2">Quick Links</h4>

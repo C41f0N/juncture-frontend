@@ -55,6 +55,14 @@ export class JunctureClient {
         return this.identity.getPublicKeyHex();
     }
 
+    isConnected(): boolean {
+        return Boolean(this.token);
+    }
+
+    async connect(): Promise<void> {
+        await this.login();
+    }
+
     private setToken(token: string | null): void {
         this.token = token;
         if (typeof window === "undefined") {
