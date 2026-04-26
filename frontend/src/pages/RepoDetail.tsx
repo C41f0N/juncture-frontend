@@ -6,6 +6,7 @@ function RepoDetailPage({ repoId }: { repoId: string }) {
     const [tree, setTree] = useState<string[]>([]);
     const [log, setLog] = useState<GitCommit[]>([]);
     const [selectedFile, setSelectedFile] = useState<string | null>(null);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const [fileContent, setFileContent] = useState<string>("");
     const [editContent, setEditContent] = useState<string>("");
     const [commitMessage, setCommitMessage] = useState("");
