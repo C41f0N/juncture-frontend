@@ -24,6 +24,25 @@ export type Repo = {
     updatedAt: string | null;
 };
 
+export type GitCommit = {
+    sha: string;
+    message: string;
+    author: string;
+    timestamp: number;
+};
+
+export type GitFile = {
+    path: string;
+    content: string;
+    deleted?: boolean;
+};
+
+export type GitPushResult = {
+    sha: string;
+    message: string;
+    fileCount: number;
+};
+
 class ApiError extends Error {
     status: number;
     code: string;
@@ -37,7 +56,7 @@ class ApiError extends Error {
 
 function getApiBaseUrl(): string {
     const envBase = (import.meta as ImportMeta & { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL;
-    return envBase || "http://localhost:3000";
+    return envBase || "";
 }
 
 export class JunctureClient {
@@ -129,6 +148,8 @@ export class JunctureClient {
         await this.login();
     }
 
+    // ── Repo ────────────────────────────────────────────
+
     async listRepos(ownerPublicKey?: string): Promise<Repo[]> {
         const suffix = ownerPublicKey
             ? `?ownerPublicKey=${encodeURIComponent(ownerPublicKey)}`
@@ -161,7 +182,11 @@ export class JunctureClient {
         );
     }
 
-    async updateRepo(repoId: string, head: string, message: string): Promise<{ repoId: string; version: number; updatedAt: string }> {
+    async updateRepo(
+        repoId: string,
+        head: string,
+        message: string
+    ): Promise<{ repoId: string; version: number; updatedAt: string }> {
         const actorPublicKey = this.identity.getPublicKeyHex();
         return this.request<{ repoId: string; version: number; updatedAt: string }>(
             `/api/repos/${encodeURIComponent(repoId)}/updates`,
@@ -174,6 +199,44 @@ export class JunctureClient {
                 }),
             },
             true
+        );
+    }
+
+    // ── Git ─────────────────────────────────────────────
+
+    async pushFiles(
+        repoId: string,
+        files: GitFile[],
+        message: string
+    ): Promise<GitPushResult> {
+        return this.request<GitPushResult>(
+            `/api/repos/${encodeURIComponent(repoId)}/git/push`,
+            {
+                method: "POST",
+                body: JSON.stringify({ files, message }),
+            },
+            true
+        );
+    }
+
+    async getTree(repoId: string): Promise<string[]> {
+        return this.request<string[]>(
+            `/api/repos/${encodeURIComponent(repoId)}/git/tree`
+        );
+    }
+
+    async getFile(
+        repoId: string,
+        filePath: string
+    ): Promise<{ path: string; content: string }> {
+        return this.request<{ path: string; content: string }>(
+            `/api/repos/${encodeURIComponent(repoId)}/git/file?path=${encodeURIComponent(filePath)}`
+        );
+    }
+
+    async getLog(repoId: string, depth = 20): Promise<GitCommit[]> {
+        return this.request<GitCommit[]>(
+            `/api/repos/${encodeURIComponent(repoId)}/git/log?depth=${depth}`
         );
     }
 }

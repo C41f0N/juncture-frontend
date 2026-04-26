@@ -83,9 +83,18 @@ function renewLease(repoId, ttlMs) {
     leases.set(repoId, renewed);
     return { ...renewed };
 }
+let rrCounter = 0;
+
+function pickRoundRobin(nodes) {
+    if (!nodes.length) return null;
+    const node = nodes[rrCounter % nodes.length];
+    rrCounter += 1;
+    return node;
+}
 
 module.exports = {
     pickLeaderNode,
+    pickRoundRobin,   
     getLease,
     assignLease,
     isLeaseExpired,

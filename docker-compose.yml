@@ -18,9 +18,13 @@ services:
     environment:
       NODE_REGISTRY: "http://node1:4001,http://node2:4002,http://node3:4003"
     depends_on:
-      - node1
-      - node2
-      - node3
+      node1:
+        condition: service_started
+      node2:
+        condition: service_started
+      node3:
+        condition: service_started
+    restart: on-failure
     networks:
       - juncture
 
@@ -35,6 +39,9 @@ services:
     depends_on:
       db1:
         condition: service_healthy
+    restart: on-failure
+    volumes:
+      - node1_repos:/app/repos
     networks:
       - juncture
 
@@ -67,6 +74,9 @@ services:
     depends_on:
       db2:
         condition: service_healthy
+    restart: on-failure
+    volumes:
+      - node2_repos:/app/repos
     networks:
       - juncture
 
@@ -99,6 +109,9 @@ services:
     depends_on:
       db3:
         condition: service_healthy
+    restart: on-failure
+    volumes:
+      - node3_repos:/app/repos
     networks:
       - juncture
 
@@ -124,6 +137,9 @@ volumes:
   db1_data:
   db2_data:
   db3_data:
+  node1_repos:
+  node2_repos:
+  node3_repos:
 
 networks:
   juncture:

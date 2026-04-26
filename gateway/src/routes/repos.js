@@ -1,7 +1,6 @@
 const express = require('express');
-const { pickLeaderNode, getLease, assignLease, isLeaseExpired, renewLease } = require('../ring');
-const { requireAuth } = require('../middleware/auth');
-
+const { pickLeaderNode, pickRoundRobin, getLease, assignLease, isLeaseExpired, renewLease } = require('../ring');
+const { requireAuth, getSession } = require('../middleware/auth');
 const router = express.Router();
 
 function ok(data, meta) {
@@ -228,17 +227,80 @@ router.post('/', requireAuth, async (req, res) => {
     }
 });
 
+function parseBearerToken(headerValue) {
+    if (!headerValue || typeof headerValue !== 'string') return null;
+    const [scheme, token] = headerValue.split(' ');
+    if (scheme !== 'Bearer' || !token) return null;
+    return token;
+}
+
 router.get('/:repoId', async (req, res) => {
     const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+
+    if (!nodes.length) {
+        return res.status(503).json(fail('NO_NODES', 'No nodes available'));
+    }
+
+    // step 1 — repo fetch karo kisi bhi node se (contributors check ke liye)
+    let repo = null;
     for (const nodeUrl of nodes) {
         try {
-            const payload = await requestJson(`${nodeUrl}/node/repos/${encodeURIComponent(req.params.repoId)}`);
-            res.json(ok(normalizeRepoShape(payload.data), { sourceNode: nodeUrl }));
-            return;
-        } catch (_err) {
-            continue;
-        }
+            const payload = await requestJson(
+                `${nodeUrl}/node/repos/${encodeURIComponent(repoId)}`
+            );
+            repo = normalizeRepoShape(payload.data);
+            break;
+        } catch (_err) { continue; }
     }
+
+    if (!repo) {
+        return res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+    }
+
+    // step 2 — caller ki identity nikalo
+    const token = parseBearerToken(req.headers.authorization);
+    const session = token ? getSession(token) : null;
+    const callerKey = session ? session.publicKey : null;
+
+    const isPrivileged =
+        callerKey &&
+        (callerKey === repo.ownerPublicKey ||
+            (repo.contributors || []).includes(callerKey));
+
+    // step 3 — node select karo
+    let targetNode;
+
+    if (isPrivileged) {
+        // owner ya contributor — leader se serve karo
+        const lease = getLease(repoId);
+        targetNode =
+            lease && !isLeaseExpired(lease)
+                ? lease.leaderNode
+                : pickLeaderNode(repoId, nodes);
+    } else {
+        // public user — round robin
+        targetNode = pickRoundRobin(nodes);
+    }
+
+    // step 4 — target node se fetch karo, fallback to others
+    const orderedNodes = [targetNode, ...nodes.filter((n) => n !== targetNode)];
+
+    for (const nodeUrl of orderedNodes) {
+        try {
+            const payload = await requestJson(
+                `${nodeUrl}/node/repos/${encodeURIComponent(repoId)}`
+            );
+            res.json(
+                ok(normalizeRepoShape(payload.data), {
+                    sourceNode: nodeUrl,
+                    servedFrom: isPrivileged ? 'leader' : 'replica',
+                })
+            );
+            return;
+        } catch (_err) { continue; }
+    }
+
     res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
 });
 
@@ -285,5 +347,90 @@ router.post('/:repoId/updates', requireAuth, async (req, res) => {
 
     res.status(502).json(fail('UPSTREAM_ERROR', 'No reachable node accepted the update'));
 });
+// GET /repos/:repoId/git/tree
+router.get('/:repoId/git/tree', async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+    const lease = getLease(repoId);
+    const leader = lease && !isLeaseExpired(lease)
+        ? lease.leaderNode
+        : pickLeaderNode(repoId, nodes);
 
+    const orderedNodes = [leader, ...nodes.filter(n => n !== leader)];
+
+    for (const nodeUrl of orderedNodes) {
+        try {
+            const payload = await requestJson(`${nodeUrl}/node/repos/${encodeURIComponent(repoId)}/git/tree`);
+            return res.json(payload);
+        } catch (_err) { continue; }
+    }
+    res.status(404).json(fail('NOT_FOUND', 'Repo not found'));
+});
+
+// GET /repos/:repoId/git/log
+router.get('/:repoId/git/log', async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+    const lease = getLease(repoId);
+    const leader = lease && !isLeaseExpired(lease)
+        ? lease.leaderNode
+        : pickLeaderNode(repoId, nodes);
+
+    const orderedNodes = [leader, ...nodes.filter(n => n !== leader)];
+
+    for (const nodeUrl of orderedNodes) {
+        try {
+            const payload = await requestJson(`${nodeUrl}/node/repos/${encodeURIComponent(repoId)}/git/log`);
+            return res.json(payload);
+        } catch (_err) { continue; }
+    }
+    res.status(404).json(fail('NOT_FOUND', 'Repo not found'));
+});
+
+// GET /repos/:repoId/git/file
+router.get('/:repoId/git/file', async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+    const lease = getLease(repoId);
+    const leader = lease && !isLeaseExpired(lease)
+        ? lease.leaderNode
+        : pickLeaderNode(repoId, nodes);
+
+    const orderedNodes = [leader, ...nodes.filter(n => n !== leader)];
+
+    for (const nodeUrl of orderedNodes) {
+        try {
+            const payload = await requestJson(
+                `${nodeUrl}/node/repos/${encodeURIComponent(repoId)}/git/file?path=${encodeURIComponent(req.query.path || '')}`
+            );
+            return res.json(payload);
+        } catch (_err) { continue; }
+    }
+    res.status(404).json(fail('NOT_FOUND', 'File not found'));
+});
+
+// POST /repos/:repoId/git/push
+router.post('/:repoId/git/push', requireAuth, async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+
+    const lease = await ensureActiveLease(repoId, nodes, pickLeaderNode(repoId, nodes));
+    const leader = lease ? lease.leaderNode : pickLeaderNode(repoId, nodes);
+
+    try {
+        const payload = await requestJson(
+            `${leader}/node/repos/${encodeURIComponent(repoId)}/git/push`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...req.body,
+                    authorPublicKey: req.auth.publicKey,
+                }),
+            }
+        );
+        res.json(payload);
+    } catch (err) {
+        res.status(502).json(fail('UPSTREAM_ERROR', err.message));
+    }
+});
 module.exports = router;

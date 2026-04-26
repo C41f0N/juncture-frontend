@@ -146,7 +146,15 @@ function requireAuth(req, res, next) {
     next();
 }
 
+function getSession(token) {
+    cleanupExpired();
+    const session = sessions.get(token);
+    if (!session || session.expiresAt <= Date.now()) return null;
+    return { ...session };
+}
+
 module.exports = {
     router,
     requireAuth,
+    getSession,   
 };

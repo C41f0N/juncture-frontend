@@ -2,8 +2,10 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { client } from "../api/client";
 import type { Repo } from "../api/client";
+import { useNavigate } from "react-router-dom";
 
 function RepositoriesPage() {
+  const navigate = useNavigate();
   const [repoName, setRepoName] = useState("");
   const [repoId, setRepoId] = useState("");
   const [head, setHead] = useState("frontend-head");
@@ -129,6 +131,12 @@ function RepositoriesPage() {
           <div className="text-xs text-gray-400 break-all">owner: {selectedRepo.ownerPublicKey}</div>
           <div className="text-xs text-gray-400 break-all">leader: {selectedRepo.leaderNode || "unknown"}</div>
           <div className="text-xs text-gray-400">version: {selectedRepo.version}</div>
+          <button
+            onClick={() => navigate(`/repo/${selectedRepo.repoId}`)}
+            className="mt-3 px-3 py-1.5 text-xs bg-white text-black"
+        >
+            Open Editor →
+        </button>
         </div>
       )}
     </div>
