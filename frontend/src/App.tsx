@@ -23,7 +23,7 @@ function App() {
     const [authError, setAuthError] = useState<string | null>(null);
     const shortKey = useMemo(() => `${client.getPublicKey().slice(0, 12)}...`, []);
 
-    async function connectIdentity() {
+    async function signInIdentity() {
         setAuthPending(true);
         setAuthError(null);
         try {
@@ -36,7 +36,7 @@ function App() {
         }
     }
 
-    function disconnectIdentity() {
+    function signOutIdentity() {
         client.disconnect();
         setConnected(false);
         setAuthError(null);
@@ -84,11 +84,11 @@ function App() {
                     />
 
                     <button
-                        onClick={connected ? disconnectIdentity : connectIdentity}
+                        onClick={connected ? signOutIdentity : signInIdentity}
                         disabled={authPending}
                         className="ml-2 px-3 py-1.5 text-xs bg-white text-black disabled:opacity-50"
                     >
-                        {connected ? "Disconnect" : authPending ? "Connecting..." : "Connect"}
+                        {connected ? "Sign out" : authPending ? "Signing in..." : "Log in"}
                     </button>
                 </div>
             </div>

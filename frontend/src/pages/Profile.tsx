@@ -37,7 +37,7 @@ function ProfilePage() {
 		};
 	}, []);
 
-	function disconnect() {
+	function signOut() {
 		client.disconnect();
 		navigate("/");
 	}
@@ -48,7 +48,7 @@ function ProfilePage() {
 				<div className="text-xs uppercase tracking-[0.35em] text-gray-500">Identity</div>
 				<h1 className="text-3xl font-semibold">Profile</h1>
 				<p className="max-w-2xl text-sm text-gray-400">
-					Manage the current identity, inspect owned repositories, and disconnect when you want to switch keys.
+					Manage the current identity, inspect owned repositories, and sign out when you want to switch keys.
 				</p>
 			</div>
 
@@ -59,16 +59,16 @@ function ProfilePage() {
 							<div className="text-sm text-gray-400">Public key</div>
 							<div className="mt-2 break-all font-mono text-sm text-white">{client.getPublicKey()}</div>
 							<div className="mt-3 text-xs text-gray-500">
-								{client.isConnected() ? "Connected identity" : "Identity is not connected"}
+								{client.isConnected() ? "Signed-in identity" : "Identity is not signed in"}
 							</div>
 						</div>
 
 						<button
 							type="button"
-							onClick={disconnect}
+							onClick={signOut}
 							className="px-3 py-1.5 text-xs bg-white text-black"
 						>
-							Disconnect
+							Sign out
 						</button>
 					</div>
 

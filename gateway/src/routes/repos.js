@@ -44,6 +44,36 @@ function normalizeRepoShape(repo) {
     };
 }
 
+function canAccessRepo(repo, publicKey) {
+    if (!repo || !publicKey) {
+        return false;
+    }
+
+    return (
+        publicKey === repo.ownerPublicKey ||
+        (repo.contributors || []).includes(publicKey)
+    );
+}
+
+async function fetchRepoFromAnyNode(repoId, nodes) {
+    for (const nodeUrl of nodes) {
+        try {
+            const payload = await requestJson(
+                `${nodeUrl}/node/repos/${encodeURIComponent(repoId)}`
+            );
+            return normalizeRepoShape(payload.data);
+        } catch (_err) {
+            continue;
+        }
+    }
+
+    return null;
+}
+
+function isOwner(repo, publicKey) {
+    return Boolean(repo && publicKey && repo.ownerPublicKey === publicKey);
+}
+
 async function requestJson(url, options) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
@@ -243,16 +273,7 @@ router.get('/:repoId', async (req, res) => {
     }
 
     // step 1 — repo fetch karo kisi bhi node se (contributors check ke liye)
-    let repo = null;
-    for (const nodeUrl of nodes) {
-        try {
-            const payload = await requestJson(
-                `${nodeUrl}/node/repos/${encodeURIComponent(repoId)}`
-            );
-            repo = normalizeRepoShape(payload.data);
-            break;
-        } catch (_err) { continue; }
-    }
+    const repo = await fetchRepoFromAnyNode(repoId, nodes);
 
     if (!repo) {
         return res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
@@ -317,6 +338,18 @@ router.post('/:repoId/updates', requireAuth, async (req, res) => {
     }
 
     const repoId = req.params.repoId;
+    const repo = await fetchRepoFromAnyNode(repoId, nodes);
+
+    if (!repo) {
+        res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        return;
+    }
+
+    if (!canAccessRepo(repo, req.auth.publicKey)) {
+        res.status(403).json(fail('FORBIDDEN', 'Public key is not a contributor for this repository'));
+        return;
+    }
+
     let lease = await ensureActiveLease(repoId, nodes, pickLeaderNode(repoId, nodes));
 
     const leader = lease ? lease.leaderNode : pickLeaderNode(repoId, nodes);
@@ -346,6 +379,89 @@ router.post('/:repoId/updates', requireAuth, async (req, res) => {
     }
 
     res.status(502).json(fail('UPSTREAM_ERROR', 'No reachable node accepted the update'));
+});
+
+router.post('/:repoId/contributors', requireAuth, async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+    const publicKey = typeof req.body?.publicKey === 'string' ? req.body.publicKey.trim() : '';
+
+    if (!publicKey) {
+        res.status(400).json(fail('BAD_REQUEST', 'publicKey is required'));
+        return;
+    }
+
+    const repo = await fetchRepoFromAnyNode(repoId, nodes);
+    if (!repo) {
+        res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        return;
+    }
+
+    if (!isOwner(repo, req.auth.publicKey)) {
+        res.status(403).json(fail('FORBIDDEN', 'Only the owner can manage contributors'));
+        return;
+    }
+
+    const lease = await ensureActiveLease(repoId, nodes, pickLeaderNode(repoId, nodes));
+    const leader = lease ? lease.leaderNode : pickLeaderNode(repoId, nodes);
+
+    try {
+        const payload = await requestJson(
+            `${leader}/node/repos/${encodeURIComponent(repoId)}/contributors`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    publicKey,
+                    actorPublicKey: req.auth.publicKey,
+                }),
+            }
+        );
+
+        res.status(201).json(ok(payload.data, { acceptedBy: leader, lease }));
+    } catch (err) {
+        res.status(502).json(fail('UPSTREAM_ERROR', err.message));
+    }
+});
+
+router.delete('/:repoId/contributors/:publicKey', requireAuth, async (req, res) => {
+    const nodes = parseNodesFromEnv();
+    const repoId = req.params.repoId;
+    const publicKey = typeof req.params.publicKey === 'string' ? req.params.publicKey.trim() : '';
+
+    if (!publicKey) {
+        res.status(400).json(fail('BAD_REQUEST', 'publicKey is required'));
+        return;
+    }
+
+    const repo = await fetchRepoFromAnyNode(repoId, nodes);
+    if (!repo) {
+        res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        return;
+    }
+
+    if (!isOwner(repo, req.auth.publicKey)) {
+        res.status(403).json(fail('FORBIDDEN', 'Only the owner can manage contributors'));
+        return;
+    }
+
+    const lease = await ensureActiveLease(repoId, nodes, pickLeaderNode(repoId, nodes));
+    const leader = lease ? lease.leaderNode : pickLeaderNode(repoId, nodes);
+
+    try {
+        const payload = await requestJson(
+            `${leader}/node/repos/${encodeURIComponent(repoId)}/contributors/${encodeURIComponent(publicKey)}`,
+            {
+                method: 'DELETE',
+                body: JSON.stringify({
+                    actorPublicKey: req.auth.publicKey,
+                }),
+            }
+        );
+
+        res.json(ok(payload.data, { acceptedBy: leader, lease }));
+    } catch (err) {
+        res.status(502).json(fail('UPSTREAM_ERROR', err.message));
+    }
 });
 // GET /repos/:repoId/git/tree
 router.get('/:repoId/git/tree', async (req, res) => {
@@ -413,6 +529,17 @@ router.get('/:repoId/git/file', async (req, res) => {
 router.post('/:repoId/git/push', requireAuth, async (req, res) => {
     const nodes = parseNodesFromEnv();
     const repoId = req.params.repoId;
+
+    const repo = await fetchRepoFromAnyNode(repoId, nodes);
+    if (!repo) {
+        res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        return;
+    }
+
+    if (!canAccessRepo(repo, req.auth.publicKey)) {
+        res.status(403).json(fail('FORBIDDEN', 'Public key is not a contributor for this repository'));
+        return;
+    }
 
     const lease = await ensureActiveLease(repoId, nodes, pickLeaderNode(repoId, nodes));
     const leader = lease ? lease.leaderNode : pickLeaderNode(repoId, nodes);

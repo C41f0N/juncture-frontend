@@ -43,6 +43,12 @@ export type GitPushResult = {
     fileCount: number;
 };
 
+export type ContributorResult = {
+    repoId: string;
+    publicKey: string;
+    version: number;
+};
+
 class ApiError extends Error {
     status: number;
     code: string;
@@ -241,6 +247,28 @@ export class JunctureClient {
     async getLog(repoId: string, depth = 20): Promise<GitCommit[]> {
         return this.request<GitCommit[]>(
             `/api/repos/${encodeURIComponent(repoId)}/git/log?depth=${depth}`
+        );
+    }
+
+    async addContributor(repoId: string, publicKey: string): Promise<ContributorResult> {
+        return this.request<ContributorResult>(
+            `/api/repos/${encodeURIComponent(repoId)}/contributors`,
+            {
+                method: "POST",
+                body: JSON.stringify({ publicKey }),
+            },
+            true
+        );
+    }
+
+    async removeContributor(repoId: string, publicKey: string): Promise<ContributorResult> {
+        return this.request<ContributorResult>(
+            `/api/repos/${encodeURIComponent(repoId)}/contributors/${encodeURIComponent(publicKey)}`,
+            {
+                method: "DELETE",
+                body: JSON.stringify({}),
+            },
+            true
         );
     }
 }

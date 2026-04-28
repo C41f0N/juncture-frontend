@@ -14,6 +14,7 @@ function RepoDetailPage({ repoId }: { repoId: string }) {
     const [status, setStatus] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [newFilePath, setNewFilePath] = useState("");
+    const [contributorKey, setContributorKey] = useState("");
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -96,6 +97,39 @@ function RepoDetailPage({ repoId }: { repoId: string }) {
         } catch (err) {
             setError(err instanceof Error ? err.message : "Commit failed");
             setStatus(null);
+        }
+    }
+
+    async function addContributor() {
+        const publicKey = contributorKey.trim();
+        if (!publicKey) {
+            setError("Contributor public key required");
+            return;
+        }
+
+        setError(null);
+        setStatus("Adding contributor...");
+        try {
+            await client.addContributor(repoId, publicKey);
+            setContributorKey("");
+            setStatus("Contributor added");
+            await loadRepoData();
+        } catch (err) {
+            setStatus(null);
+            setError(err instanceof Error ? err.message : "Failed to add contributor");
+        }
+    }
+
+    async function removeContributor(publicKey: string) {
+        setError(null);
+        setStatus("Removing contributor...");
+        try {
+            await client.removeContributor(repoId, publicKey);
+            setStatus("Contributor removed");
+            await loadRepoData();
+        } catch (err) {
+            setStatus(null);
+            setError(err instanceof Error ? err.message : "Failed to remove contributor");
         }
     }
 
@@ -212,6 +246,45 @@ function RepoDetailPage({ repoId }: { repoId: string }) {
 
             {/* Commit log */}
             <aside className="w-64 bg-[#1a1a1a] border-l border-[#2b2b2b] p-4 overflow-y-auto shrink-0">
+                <div className="text-xs text-gray-400 mb-3 uppercase tracking-wider">Access & commits</div>
+                {repo && repo.ownerPublicKey === client.getPublicKey() && (
+                    <div className="mb-5 rounded border border-[#2b2b2b] p-3">
+                        <div className="text-xs text-gray-400 mb-2 uppercase tracking-wider">Contributors</div>
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                            {repo.contributors.map((publicKey) => (
+                                <div key={publicKey} className="rounded bg-[#111] px-2 py-2 text-xs text-gray-300">
+                                    <div className="break-all">{publicKey}</div>
+                                    {publicKey !== repo.ownerPublicKey && (
+                                        <button
+                                            type="button"
+                                            onClick={() => removeContributor(publicKey)}
+                                            className="mt-2 text-xs text-red-300 hover:text-red-200"
+                                        >
+                                            Remove
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="mt-3 space-y-2">
+                            <input
+                                value={contributorKey}
+                                onChange={(e) => setContributorKey(e.target.value)}
+                                placeholder="Add contributor public key"
+                                className="w-full bg-[#111] border border-[#2b2b2b] px-2 py-1 text-xs outline-none"
+                            />
+                            <button
+                                type="button"
+                                onClick={addContributor}
+                                className="w-full bg-white text-black px-3 py-1.5 text-xs"
+                            >
+                                Add contributor
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 <div className="text-xs text-gray-400 mb-3 uppercase tracking-wider">Commits</div>
                 {log.length === 0 && (
                     <div className="text-xs text-gray-500">No commits yet</div>

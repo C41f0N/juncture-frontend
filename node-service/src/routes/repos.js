@@ -168,6 +168,103 @@ router.post('/:repoId/updates', async (req, res) => {
     // async replication
     replicateRepo(repoId).catch(() => {});
 });
+
+// POST /node/repos/:repoId/contributors
+router.post('/:repoId/contributors', async (req, res) => {
+    const { repoId } = req.params;
+    const { publicKey, actorPublicKey } = req.body || {};
+
+    if (!publicKey || !actorPublicKey) {
+        return res.status(400).json(fail('BAD_REQUEST', 'publicKey and actorPublicKey required'));
+    }
+
+    try {
+        const repoResult = await db.query(
+            `SELECT owner_public_key FROM repositories WHERE repo_id = $1`,
+            [repoId]
+        );
+
+        if (!repoResult.rows.length) {
+            return res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        }
+
+        if (repoResult.rows[0].owner_public_key !== actorPublicKey) {
+            return res.status(403).json(fail('FORBIDDEN', 'Only the owner can manage contributors'));
+        }
+
+        await db.query(
+            `INSERT INTO users (public_key) VALUES ($1) ON CONFLICT DO NOTHING`,
+            [publicKey]
+        );
+
+        await db.query(
+            `INSERT INTO repo_contributors (repo_id, public_key)
+             VALUES ($1, $2)
+             ON CONFLICT DO NOTHING`,
+            [repoId, publicKey]
+        );
+
+        const updated = await db.query(
+            `UPDATE repositories
+             SET version = version + 1, updated_at = NOW()
+             WHERE repo_id = $1
+             RETURNING repo_id, version, updated_at`,
+            [repoId]
+        );
+
+        replicateRepo(repoId).catch(() => {});
+        return res.status(201).json(ok({ repoId, publicKey, version: updated.rows[0].version }));
+    } catch (err) {
+        return res.status(500).json(fail('DB_ERROR', err.message));
+    }
+});
+
+// DELETE /node/repos/:repoId/contributors/:publicKey
+router.delete('/:repoId/contributors/:publicKey', async (req, res) => {
+    const { repoId, publicKey } = req.params;
+    const { actorPublicKey } = req.body || {};
+
+    if (!publicKey || !actorPublicKey) {
+        return res.status(400).json(fail('BAD_REQUEST', 'publicKey and actorPublicKey required'));
+    }
+
+    try {
+        const repoResult = await db.query(
+            `SELECT owner_public_key FROM repositories WHERE repo_id = $1`,
+            [repoId]
+        );
+
+        if (!repoResult.rows.length) {
+            return res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+        }
+
+        if (repoResult.rows[0].owner_public_key !== actorPublicKey) {
+            return res.status(403).json(fail('FORBIDDEN', 'Only the owner can manage contributors'));
+        }
+
+        if (repoResult.rows[0].owner_public_key === publicKey) {
+            return res.status(400).json(fail('BAD_REQUEST', 'Owner cannot be removed from contributors'));
+        }
+
+        await db.query(
+            `DELETE FROM repo_contributors WHERE repo_id = $1 AND public_key = $2`,
+            [repoId, publicKey]
+        );
+
+        const updated = await db.query(
+            `UPDATE repositories
+             SET version = version + 1, updated_at = NOW()
+             WHERE repo_id = $1
+             RETURNING repo_id, version, updated_at`,
+            [repoId]
+        );
+
+        replicateRepo(repoId).catch(() => {});
+        return res.json(ok({ repoId, publicKey, version: updated.rows[0].version }));
+    } catch (err) {
+        return res.status(500).json(fail('DB_ERROR', err.message));
+    }
+});
 // GET /node/repos/:repoId/updates
 router.get('/:repoId/updates', async (req, res) => {
     try {

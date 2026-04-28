@@ -4,6 +4,7 @@ const { pushFiles, getTree, getFile, getLog } = require('../git/operations');
 const path = require('path');
 const fs = require('fs');
 const { replicateRepo, replicateGitRepo } = require('../gossip/replication');
+const db = require('../db');
 
 function ok(data, meta) {
     return { ok: true, data, meta: meta || null };
@@ -11,6 +12,33 @@ function ok(data, meta) {
 
 function fail(code, message) {
     return { ok: false, error: { code, message } };
+}
+
+async function canPush(repoId, publicKey) {
+    if (!repoId || !publicKey) {
+        return false;
+    }
+
+    const repoResult = await db.query(
+        `SELECT owner_public_key FROM repositories WHERE repo_id = $1`,
+        [repoId]
+    );
+
+    if (!repoResult.rows.length) {
+        return null;
+    }
+
+    const ownerPublicKey = repoResult.rows[0].owner_public_key;
+    if (ownerPublicKey === publicKey) {
+        return true;
+    }
+
+    const contributorResult = await db.query(
+        `SELECT 1 FROM repo_contributors WHERE repo_id = $1 AND public_key = $2`,
+        [repoId, publicKey]
+    );
+
+    return contributorResult.rows.length > 0;
 }
 
 router.post('/git', async (req, res) => {
@@ -87,6 +115,15 @@ router.post('/push', async (req, res) => {
 
     if (!authorPublicKey) {
         return res.status(400).json(fail('BAD_REQUEST', 'authorPublicKey required'));
+    }
+
+    const allowed = await canPush(repoId, authorPublicKey);
+    if (allowed === null) {
+        return res.status(404).json(fail('NOT_FOUND', 'Repository not found'));
+    }
+
+    if (!allowed) {
+        return res.status(403).json(fail('FORBIDDEN', 'Public key is not a contributor for this repository'));
     }
 
     let sha = null;
