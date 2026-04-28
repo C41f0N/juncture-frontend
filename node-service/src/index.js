@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const express = require('express');
 const db = require('./db');
 const reposRouter = require('./routes/repos');
@@ -35,7 +37,7 @@ async function start() {
         // server start hone ke 2 sec baad catch-up karo
         // taake peers bhi ready hon
         setTimeout(() => {
-            catchUpFromPeers().catch(() => {});
+            catchUpFromPeers().catch(() => { });
         }, 2000);
     });
 

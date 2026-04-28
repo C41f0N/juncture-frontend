@@ -78,6 +78,10 @@ export class JunctureClient {
         return Boolean(this.token);
     }
 
+    disconnect(): void {
+        this.setToken(null);
+    }
+
     async connect(): Promise<void> {
         await this.login();
     }

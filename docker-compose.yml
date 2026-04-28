@@ -31,11 +31,8 @@ services:
   # ── Node 1 ──────────────────────────────────────────
   node1:
     build: ./node-service
-    environment:
-      PORT: 4001
-      NODE_ID: node1
-      PEER_NODES: "http://node2:4002,http://node3:4003"
-      DATABASE_URL: postgresql://postgres:secret@db1:5432/juncture
+    env_file:
+      - ./node-service/.env.node1
     depends_on:
       db1:
         condition: service_healthy
@@ -66,11 +63,8 @@ services:
   # ── Node 2 ──────────────────────────────────────────
   node2:
     build: ./node-service
-    environment:
-      PORT: 4002
-      NODE_ID: node2
-      PEER_NODES: "http://node1:4001,http://node3:4003"
-      DATABASE_URL: postgresql://postgres:secret@db2:5432/juncture
+    env_file:
+      - ./node-service/.env.node2
     depends_on:
       db2:
         condition: service_healthy
@@ -101,11 +95,8 @@ services:
   # ── Node 3 ──────────────────────────────────────────
   node3:
     build: ./node-service
-    environment:
-      PORT: 4003
-      NODE_ID: node3
-      PEER_NODES: "http://node1:4001,http://node2:4002"
-      DATABASE_URL: postgresql://postgres:secret@db3:5432/juncture
+    env_file:
+      - ./node-service/.env.node3
     depends_on:
       db3:
         condition: service_healthy

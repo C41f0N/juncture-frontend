@@ -4,12 +4,14 @@ import HomePage from "./pages/Home";
 import SearchPage from "./pages/Search";
 import RepositoriesPage from "./pages/Repo";
 import RepoDetailPage from "./pages/RepoDetail";
+import ProfilePage from "./pages/Profile";
 import { client } from "./api/client";
 
 const headerItems = [
     { name: "Home", path: "/" },
     { name: "Search", path: "/search" },
-    { name: "Repo", path: "/repositories" },
+    { name: "Repositories", path: "/repositories" },
+    { name: "Profile", path: "/profile" },
 ];
 
 function App() {
@@ -34,6 +36,12 @@ function App() {
         }
     }
 
+    function disconnectIdentity() {
+        client.disconnect();
+        setConnected(false);
+        setAuthError(null);
+    }
+
     // dynamic repo detail route
     const repoDetailMatch = currentPath.match(/^\/repo\/(.+)$/);
     const repoDetailId = repoDetailMatch ? repoDetailMatch[1] : null;
@@ -46,6 +54,7 @@ function App() {
             case "/": return <HomePage />;
             case "/search": return <SearchPage />;
             case "/repositories": return <RepositoriesPage />;
+            case "/profile": return <ProfilePage />;
             default: return <HomePage />;
         }
     }
@@ -59,22 +68,27 @@ function App() {
                 </div>
 
                 <div className="flex-row flex min-w-50 justify-end space-x-2 items-center">
-                    <div className="flex flex-col items-end cursor-pointer">
+                    <button
+                        type="button"
+                        onClick={() => navigate("/profile")}
+                        className="flex flex-col items-end cursor-pointer text-right"
+                    >
                         <div className="text text-white">Anonymous Persona</div>
                         <div className="text-xs font-light text-white">{shortKey}</div>
-                    </div>
+                    </button>
 
                     <img
                         src="https://api.dicebear.com/7.x/avataaars/svg?seed=Me"
                         className="h-10 w-10 rounded-full cursor-pointer bg-amber-100"
+                        onClick={() => navigate("/profile")}
                     />
 
                     <button
-                        onClick={connectIdentity}
+                        onClick={connected ? disconnectIdentity : connectIdentity}
                         disabled={authPending}
                         className="ml-2 px-3 py-1.5 text-xs bg-white text-black disabled:opacity-50"
                     >
-                        {connected ? "Connected" : authPending ? "Connecting..." : "Connect"}
+                        {connected ? "Disconnect" : authPending ? "Connecting..." : "Connect"}
                     </button>
                 </div>
             </div>

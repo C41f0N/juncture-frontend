@@ -51,6 +51,7 @@ export class Identity {
             try {
                 return Identity.fromSecretKeyHex(existing);
             } catch (_err) {
+                console.log(_err)
             }
         }
 
